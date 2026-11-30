@@ -98,7 +98,7 @@ internal class DogRepository(
 
     internal fun collectPhotos() {
         val snapshot = current.value ?: return
-        val photos = snapshot.records.photos + snapshot.pending.flatMap { it.local().photos + it.incoming().photos }
+        val photos = snapshot.records.photos + snapshot.pending.flatMap { it.local.photos + it.incoming.photos }
         files.collect(photos.mapTo(mutableSetOf()) { it.relativePath })
     }
 

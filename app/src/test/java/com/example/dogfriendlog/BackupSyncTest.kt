@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.example.dogfriendlog.data.*
 import kotlinx.coroutines.runBlocking
@@ -55,7 +56,7 @@ class BackupSyncTest {
         lateinit var backup: BackupService
         init { devices += this }
         suspend fun open() {
-            db = Room.databaseBuilder(context, DogDatabase::class.java, dbName).addMigrations(migration1To2).allowMainThreadQueries().build()
+            db = Room.databaseBuilder(context, DogDatabase::class.java, dbName).addMigrations(migration1To2, migration2To3).allowMainThreadQueries().build()
             repo = DogRepository(db, PhotoFiles(context, folder), now = { time })
             backup = BackupService(repo, folder, "test")
             repo.load()
@@ -160,7 +161,7 @@ class BackupSyncTest {
         two.repo.saveDog(independent.copy(memo = "編集可能"))
         two.db.close()
         two.open()
-        val staged = two.data.pending.single().incoming().photos.single()
+        val staged = two.data.pending.single().incoming.photos.single()
         assertTrue(two.repo.files.file(staged).isFile)
         val reopened = two.backup.pending(dog.id)
         val decisions = reopened.calculate(reopened.groups.single(), emptyMap()).conflicts.associate {
@@ -183,7 +184,7 @@ class BackupSyncTest {
         val before = two.saved
         val preview = two.prepare(one.zip())
         two.backup.apply(preview, emptyMap(), setOf(dog.id))
-        val candidate = two.data.pending.single().incoming().photos.single()
+        val candidate = two.data.pending.single().incoming.photos.single()
         assertTrue(two.repo.files.file(candidate).exists())
         two.backup.discardPending(dog.id)
         assertEquals(before, two.saved)
@@ -260,7 +261,7 @@ class BackupSyncTest {
 
         val keepPlan = two.prepare(deleting)
         val item = keepPlan.calculate(keepPlan.groups.single(), emptyMap()).conflicts.single()
-        assertEquals(2, item.affectedChildren)
+        assertEquals(ChildImpact(retained = 1, deleted = 1, conflicts = 0), item.childrenIfKept)
         two.backup.apply(keepPlan, mapOf(item.id to Decision(Pick.KEEP)), emptySet())
         assertEquals(listOf(newVisit), two.saved.encounters.map { it.id })
         assertTrue(two.saved.tombstones.any { it.recordId == oldVisit })
@@ -314,6 +315,7 @@ class BackupSyncTest {
     @Test fun migrateVersionOnePreservesProfileAndCreatesBirthdayTable() = runBlocking {
         val dog = one.put("既存の犬")
         val sqlite = one.db.openHelper.writableDatabase
+        installLegacyPendingTable(sqlite)
         sqlite.execSQL("DROP TABLE birthday_delivery")
         sqlite.execSQL("UPDATE room_master_table SET identity_hash = 'before-upgrade' WHERE id = 42")
         sqlite.version = 1
@@ -321,6 +323,69 @@ class BackupSyncTest {
         one.open()
         assertEquals(dog, one.saved.dogs.single())
         assertNotEquals(-1L, one.repo.dao.claimBirthday(BirthdayDelivery(dog.id, "2026-11-28")))
+    }
+
+    @Test fun largeConflictGroupResumesAfterReopen() = runBlocking {
+        val dog = one.put("むぎ")
+        val history = List(450) {
+            Encounter(newId(), dog.id, one.time, memo = "m".repeat(5_000),
+                createdAt = one.time, updatedAt = one.time, versionVector = dog.versionVector)
+        }
+        one.repo.serialized { one.repo.transaction { history.forEach { one.repo.dao.putEncounter(it) } } }
+        two.apply(one.zip())
+        one.repo.saveDog(dog.copy(name = "こむぎ"))
+        two.repo.saveDog(dog.copy(name = "ぽち"))
+        val before = two.saved
+        val plan = two.prepare(one.zip())
+        val result = two.backup.apply(plan, emptyMap(), setOf(dog.id))
+        assertEquals(1, result.deferred)
+        assertEquals(before, two.saved)
+        two.db.close()
+        two.open()
+        val reopened = two.backup.pending(dog.id)
+        val group = reopened.groups.single()
+        assertEquals(450, group.local.encounters.size)
+        assertEquals(group.local.encounters, group.incoming.encounters)
+        val conflict = reopened.calculate(group, emptyMap()).conflicts.single()
+        two.backup.apply(reopened, mapOf(conflict.id to Decision(Pick.INCOMING)), emptySet())
+        assertEquals("こむぎ", two.saved.dogs.single().name)
+        assertEquals(before.encounters, two.saved.encounters)
+        assertTrue(two.data.pending.isEmpty())
+        assertTrue(two.repo.dao.pendingRecords().isEmpty())
+    }
+
+    @Test fun migrateVersionTwoPreservesBothPendingCandidatesAndTheirPhoto() = runBlocking {
+        val dog = one.put("むぎ")
+        two.apply(one.zip())
+        one.repo.saveDog(dog.copy(name = "こむぎ"))
+        two.repo.saveDog(dog.copy(name = "ぽち"))
+        one.photo(dog.id, -1)
+        val plan = two.prepare(one.zip())
+        two.backup.apply(plan, emptyMap(), setOf(dog.id))
+        val saved = two.data.pending.single()
+        val photo = saved.incoming.photos.single()
+        val sqlite = two.db.openHelper.writableDatabase
+        installLegacyPendingTable(sqlite)
+        sqlite.execSQL("INSERT INTO pending_groups VALUES (?, ?, ?, ?)", arrayOf<Any>(
+            saved.dogId, wire.encodeToString(saved.local), wire.encodeToString(saved.incoming), saved.receivedAt,
+        ))
+        sqlite.version = 2
+        two.db.close()
+        two.open()
+        assertEquals(saved, two.data.pending.single())
+        assertTrue(two.repo.files.file(photo).isFile)
+        two.backup.discardPending(dog.id)
+        assertTrue(two.repo.dao.pendingRecords().isEmpty())
+        assertFalse(two.repo.files.file(photo).exists())
+    }
+
+    private fun installLegacyPendingTable(sqlite: SupportSQLiteDatabase) {
+        sqlite.execSQL("DROP TABLE pending_records")
+        sqlite.execSQL("DROP TABLE pending_groups")
+        sqlite.execSQL("""
+            CREATE TABLE pending_groups (dogId TEXT NOT NULL PRIMARY KEY, localJson TEXT NOT NULL,
+                incomingJson TEXT NOT NULL, receivedAt INTEGER NOT NULL)
+        """.trimIndent())
     }
 
     @Test fun initialVisitAndRetryShareTheSameTransactionAndId() = runBlocking {

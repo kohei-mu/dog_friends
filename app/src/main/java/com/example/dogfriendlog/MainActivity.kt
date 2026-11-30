@@ -7,6 +7,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
@@ -22,7 +25,7 @@ internal class DogApplication : Application() {
     val backup by lazy { BackupService(repository, cacheDir, BuildConfig.VERSION_NAME) }
     val repository by lazy {
         DogRepository(
-            Room.databaseBuilder(this, DogDatabase::class.java, "dog-friends.db").addMigrations(migration1To2).build(),
+            Room.databaseBuilder(this, DogDatabase::class.java, "dog-friends.db").addMigrations(migration1To2, migration2To3).build(),
             PhotoFiles(this), clearNotice = { getSystemService(NotificationManager::class.java).cancel(it, BIRTHDAY_NOTIFICATION) },
         )
     }
@@ -39,18 +42,29 @@ internal class DogViewModel(application: Application) : AndroidViewModel(applica
     val error = MutableStateFlow<String?>(null)
     val preparingImport = MutableStateFlow(false)
     private var operation: Job? = null
+    private var undoNotice: Job? = null
 
     fun cancelPreparation() {
         if (preparingImport.value) operation?.cancel()
     }
     init { perform { repository.load(); backup.cleanup() } }
 
-    fun notice(snack: androidx.compose.material3.SnackbarHostState, encounterId: String) {
-        viewModelScope.launch {
-            if (snack.showSnackbar("記録しました", "取り消す") == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                try { repository.deleteEncounter(encounterId) }
-                catch (e: CancellationException) { throw e }
-                catch (_: Exception) { error.value = "取り消せませんでした。" }
+    fun notice(snack: SnackbarHostState, encounterId: String, dogName: String) {
+        undoNotice?.cancel()
+        undoNotice = viewModelScope.launch {
+            val result = snack.showSnackbar(
+                message = "${dogName}との出会いを記録しました",
+                actionLabel = "取り消す",
+                withDismissAction = true,
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                // Replacing the displayed notice must not cancel an already-requested undo.
+                viewModelScope.launch {
+                    try { repository.deleteEncounter(encounterId) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { error.value = "取り消せませんでした。" }
+                }
             }
         }
     }
@@ -63,6 +77,7 @@ internal class DogViewModel(application: Application) : AndroidViewModel(applica
         operation = viewModelScope.launch {
             try { action() }
             catch (e: CancellationException) { throw e }
+            catch (e: BackupJsonTooLarge) { error.value = e.message }
             catch (_: Exception) { error.value = errorMessage }
             finally { busy.value = false }
         }

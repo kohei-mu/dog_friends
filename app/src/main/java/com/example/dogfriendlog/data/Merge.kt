@@ -64,9 +64,11 @@ internal fun Records.validate(localPaths: Boolean = true) {
 
 internal enum class Pick { LOCAL, INCOMING, BOTH, KEEP, DELETE, CUSTOM }
 internal data class Decision(val pick: Pick, val text: String = "")
+internal data class ChildImpact(val retained: Int, val deleted: Int, val conflicts: Int)
+
 internal data class Conflict(
     val id: String, val key: Key, val field: String, val local: String, val incoming: String,
-    val choices: Set<Pick>, val affectedChildren: Int = 0,
+    val choices: Set<Pick>, val childrenIfKept: ChildImpact? = null,
 )
 internal data class GroupMerge(val result: Records?, val conflicts: List<Conflict>)
 
@@ -93,9 +95,16 @@ internal class Merger(private val replica: String, private val now: Long) {
             }
         } else false
 
-        val parent = if (hasUnseenChildren) {
-            deletionConflict(requireNotNull(left), requireNotNull(right), choices, conflicts,
-                children.count { a[it]?.active != null || b[it]?.active != null })
+        val parent = if (deletion != null && live != null &&
+            (hasUnseenChildren || deletion.version.compare(live.version) == Order.CONCURRENT)
+        ) {
+            val afterKeeping = children.map { mergeRow(a[it], b[it], emptyMap(), mutableListOf()) }
+            val impact = ChildImpact(
+                retained = afterKeeping.count { it?.active != null },
+                deleted = afterKeeping.count { it?.deleted == true },
+                conflicts = afterKeeping.count { it == null },
+            )
+            deletionConflict(requireNotNull(left), requireNotNull(right), choices, conflicts, impact)
         } else mergeRow(left, right, choices, conflicts)
         // A parent deletion resolves all child candidates in the same transaction.
         val output = when {
@@ -207,7 +216,7 @@ internal class Merger(private val replica: String, private val now: Long) {
             fieldVersions = versions + resolved.associateWith { version }).also { it.validate() }
     }
 
-    private fun deletionConflict(a: Row, b: Row, choices: Map<String, Decision>, conflicts: MutableList<Conflict>, children: Int = 0): Row? {
+    private fun deletionConflict(a: Row, b: Row, choices: Map<String, Decision>, conflicts: MutableList<Conflict>, children: ChildImpact? = null): Row? {
         val left = a.active
         val right = b.active
         val live = requireNotNull(left ?: right)
@@ -238,7 +247,7 @@ private fun ask(conflict: Conflict, choices: Map<String, Decision>, conflicts: M
     return choices[conflict.id]?.also { require(it.pick in conflict.choices) }
 }
 
-private fun conflict(key: Key, field: String, a: String, b: String, picks: Set<Pick>, children: Int = 0) =
+private fun conflict(key: Key, field: String, a: String, b: String, picks: Set<Pick>, children: ChildImpact? = null) =
     Conflict("${key.kind}:${key.id}:$field", key, field, a, b, picks, children)
 
 private fun versioned(row: Active, vector: Vector, updated: Long): Active = when (row) {

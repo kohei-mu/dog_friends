@@ -220,7 +220,7 @@ private fun Dogs(data: Snapshot, nav: NavHostController, busy: Boolean, vm: DogV
                         if (!data.editable(dog.id)) Text("同期保留中")
                     }
                     Row(Modifier.fillMaxWidth().padding(horizontal = spacing), horizontalArrangement = Arrangement.End) {
-                        TextButton(enabled = !busy && data.editable(dog.id), onClick = { recordVisit(vm, dog.id, snack) }) { Text("会った") }
+                        TextButton(enabled = !busy && data.editable(dog.id), onClick = { recordVisit(vm, dog, snack) }) { Text("会った") }
                     }
                 }
             }
@@ -244,10 +244,10 @@ private fun FilterOptions(label: String, options: Map<String, String>, selected:
     }
 }
 
-private fun recordVisit(vm: DogViewModel, id: String, snack: SnackbarHostState) {
+private fun recordVisit(vm: DogViewModel, dog: Dog, snack: SnackbarHostState) {
     vm.perform {
-        val encounterId = vm.repository.encounter(id)
-        vm.notice(snack, encounterId)
+        val encounterId = vm.repository.encounter(dog.id)
+        vm.notice(snack, encounterId, dog.displayName)
     }
 }
 
@@ -270,7 +270,7 @@ private fun DogDetail(dog: Dog, data: Snapshot, nav: NavHostController, vm: DogV
                 .forEach { Text(it) }
             if (visits.isEmpty()) Text("遭遇未記録")
             else Text("初回 ${dateTime(visits.last().encounteredAt)}\n最後 ${dateTime(visits.first().encounteredAt)} · ${visits.size}回")
-            Action("今日会った", editable) { recordVisit(vm, dog.id, snack) }
+            Action("今日会った", editable) { recordVisit(vm, dog, snack) }
             TextButton(onClick = { nav.navigate("visit/new/${dog.id}") }, enabled = editable) { Text("詳しく記録") }
             TextButton(onClick = { nav.navigate("edit/${dog.id}") }, enabled = editable) { Text("プロフィールを編集") }
             Gallery(sortedPhotos(data.records.photos.filter { it.dogId == dog.id }), dog.id, editable, vm)

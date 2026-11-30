@@ -148,7 +148,7 @@ internal fun Pending(data: Snapshot, nav: NavHostController, vm: DogViewModel, b
     val groups by produceState(emptyList(), data) {
         value = withContext(Dispatchers.Default) {
             data.pending.map { entry ->
-                val plan = GroupPlan(entry.dogId, entry.local(), entry.incoming())
+                val plan = GroupPlan(entry.dogId, entry.local, entry.incoming)
                 val conflicts = Merger(data.sync.replicaId, entry.receivedAt).merge(plan.local, plan.incoming).conflicts
                 Triple(entry, plan.name, conflicts.joinToString("、") { conflictLabel(it) })
             }
@@ -179,7 +179,7 @@ internal fun Pending(data: Snapshot, nav: NavHostController, vm: DogViewModel, b
 }
 
 private data class PreviewRows(
-    val groups: List<Pair<GroupPlan, GroupMerge>>, val counts: Map<Kind, ChangeCounts>, val invalid: Boolean = false,
+    val groups: List<Pair<GroupPlan, GroupMerge>>, val counts: Map<Kind, ChangeCounts>, val error: String? = null,
 )
 private data class Calculated(val choices: Map<String, Decision>, val deferred: Set<String>, val rows: PreviewRows)
 
@@ -200,6 +200,7 @@ internal fun ImportScreen(data: Snapshot, nav: NavHostController, vm: DogViewMod
     val calculated by produceState<Calculated?>(null, plan, choice, defer) {
         val selections = choice
         val deferred = defer
+        val previous = value?.rows
         val rows = withContext(Dispatchers.Default) {
             try {
                 if (plan.mode == ImportMode.REPLACE) PreviewRows(emptyList(), countChanges(plan.base.records, plan.incoming))
@@ -211,8 +212,12 @@ internal fun ImportScreen(data: Snapshot, nav: NavHostController, vm: DogViewMod
                     PreviewRows(rows, countChanges(records(completed.flatMap { it.first.local.rows() }),
                         records(completed.flatMap { requireNotNull(it.second.result).rows() })))
                 }
+            } catch (_: ArithmeticException) {
+                PreviewRows(previous?.groups.orEmpty(), emptyMap(),
+                    "同期バージョンの上限に達したため、この選択では取り込めません。選択を見直すか、前の画面に戻ってください。")
             } catch (_: IllegalArgumentException) {
-                PreviewRows(plan.groups.map { it to plan.calculate(it, emptyMap()) }, emptyMap(), invalid = true)
+                PreviewRows(previous?.groups.orEmpty(), emptyMap(),
+                    "項目の組み合わせや、連結した文字数を確認してください。")
             }
         }
         value = Calculated(selections, deferred, rows)
@@ -224,7 +229,7 @@ internal fun ImportScreen(data: Snapshot, nav: NavHostController, vm: DogViewMod
     val previewRows = calculated?.rows
     val calculating = calculated?.let { it.choices != choice || it.deferred != defer } ?: true
     val stale = data.sync != plan.base.sync
-    val allowed = !busy && !stale && !calculating && previewRows != null && !previewRows.invalid &&
+    val allowed = !busy && !stale && !calculating && previewRows != null && previewRows.error == null &&
         previewRows.groups.all { (group, outcome) -> group.dogId in defer || outcome.result != null }
     if (confirm) Confirm("取り込みを確定", if (plan.mode == ImportMode.REPLACE)
         "端末内の記録と削除履歴を、選択したZIPの内容に置き換えます。" else
@@ -244,7 +249,7 @@ internal fun ImportScreen(data: Snapshot, nav: NavHostController, vm: DogViewMod
             if (plan.similarDogs > 0) Text("同名・同犬種の別の犬友が ${plan.similarDogs}件あります。それぞれ別個体として保持します。")
             if (stale) Text("他の変更が保存されました。戻って取り込みをやり直してください。")
             if (calculating || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (previewRows?.invalid == true) Text("選んだ項目の組み合わせや、連結した文字数が上限を超えています。")
+            previewRows?.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (previewRows != null) {
                 CountsView(previewRows.counts)
                 val conflicts = previewRows.groups.flatMap { it.second.conflicts }
@@ -273,7 +278,11 @@ internal fun ImportScreen(data: Snapshot, nav: NavHostController, vm: DogViewMod
                             Text(conflictLabel(conflict), style = MaterialTheme.typography.titleMedium)
                             Text("自分  ${conflict.local}")
                             Text("相手  ${conflict.incoming}")
-                            if (conflict.affectedChildren > 0) Text("削除の影響がある写真・遭遇候補 ${conflict.affectedChildren}件")
+                            conflict.childrenIfKept?.let { impact ->
+                                Text("犬友を残した場合の写真・遭遇 · 残る ${impact.retained}件 · 削除済みまたは削除 ${impact.deleted}件 · 要選択 ${impact.conflicts}件")
+                                val atRisk = impact.retained + impact.conflicts
+                                if (atRisk > 0) Text("犬友を削除すると、残る可能性がある $atRisk 件も削除されます。")
+                            }
                             val selected = choice[conflict.id]
                             Choice(mapOf<Pick?, String>(null to "未選択") + pickLabels.filterKeys { it in conflict.choices },
                                 selected?.pick, "採用する内容") { value ->

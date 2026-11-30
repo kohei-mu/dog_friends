@@ -92,7 +92,7 @@ class MergerTest {
         val incoming = group(original).copy(encounters = listOf(child))
         val engine = Merger(c, 20)
         val item = engine.merge(deleted, incoming).conflicts.single()
-        assertEquals(1, item.affectedChildren)
+        assertEquals(ChildImpact(retained = 1, deleted = 0, conflicts = 0), item.childrenIfKept)
         val kept = engine.merge(deleted, incoming, mapOf(item.id to Decision(Pick.KEEP))).result!!
         assertEquals(listOf(child), kept.encounters)
         assertTrue(engine.merge(kept, deleted).conflicts.isEmpty())

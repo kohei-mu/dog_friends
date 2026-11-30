@@ -52,7 +52,7 @@ internal fun countChanges(before: Records, after: Records): Map<Kind, ChangeCoun
 }
 
 internal class BackupService(private val repo: DogRepository, private val cache: File, private val appVersion: String) {
-    private val codec = BackupZip(::verifyJpeg)
+    private val codec = BackupZip(verifyImage = ::verifyJpeg)
     private val staging get() = File(cache, "backup-staging").apply { mkdirs() }
     private val shared get() = File(cache, "backup-shares").apply { mkdirs() }
 
@@ -95,11 +95,11 @@ internal class BackupService(private val repo: DogRepository, private val cache:
     suspend fun pending(id: String): ImportPreview = repo.serialized {
         val current = requireNotNull(repo.state.value)
         val saved = current.pending.first { it.dogId == id }
-        ImportPreview(current, listOf(GroupPlan(id, saved.local(), saved.incoming())), null, pendingId = id)
+        ImportPreview(current, listOf(GroupPlan(id, saved.local, saved.incoming)), null, pendingId = id)
     }
 
     suspend fun discardPending(id: String) = repo.serialized {
-        repo.transaction { snapshot -> repo.dao.deletePending(snapshot.pending.first { it.dogId == id }) }
+        repo.transaction { repo.dao.deletePending(id) }
         repo.collectPhotos()
     }
 
@@ -152,8 +152,7 @@ internal class BackupService(private val repo: DogRepository, private val cache:
                                 if (group.dogId in deferred) {
                                     require(merge.conflicts.isNotEmpty())
                                     val remote = group.incoming.copy(photos = group.incoming.photos.map(::materialize))
-                                    repo.dao.putPending(PendingGroup(group.dogId, wire.encodeToString(group.local),
-                                        wire.encodeToString(remote), preview.proposedAt))
+                                    repo.dao.putPending(PendingGroup(group.dogId, group.local, remote, preview.proposedAt))
                                 } else {
                                     val merged = requireNotNull(merge.result)
                                     val photos = merged.photos.map { photo ->
@@ -170,7 +169,7 @@ internal class BackupService(private val repo: DogRepository, private val cache:
                                 }
                             }
                             replace(snapshot.records, records(remaining.values))
-                            preview.pendingId?.let { id -> repo.dao.deletePending(snapshot.pending.first { it.dogId == id }) }
+                            preview.pendingId?.let { id -> repo.dao.deletePending(id) }
                             ImportResult(countChanges(records(selectedBefore), records(selectedAfter)), automatic, resolved, deferred.size)
                         }
                     }
@@ -185,7 +184,7 @@ internal class BackupService(private val repo: DogRepository, private val cache:
             repo.transaction { snapshot ->
                 replace(snapshot.records, Records())
                 repo.dao.clearBirthdays()
-                snapshot.pending.forEach { repo.dao.deletePending(it) }
+                snapshot.pending.forEach { repo.dao.deletePending(it.dogId) }
                 repo.dao.putSync(snapshot.sync.copy(replicaId = newId()))
             }
             repo.collectPhotos()
