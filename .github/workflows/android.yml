@@ -25,7 +25,22 @@ jobs:
           cmdline-tools-version: '13114758'
           packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
       - name: Test, lint, and build Debug APK
-        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+        shell: bash
+        run: |
+          set -o pipefail
+          log=$(mktemp)
+          trap 'rm -f -- "$log"' EXIT
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]] || ! grep -q 'Received status code 429 from server' "$log"; then
+              exit 1
+            fi
+            delay=$((attempt * 30))
+            echo "::warning::Dependency server rate limited Gradle. Retrying in ${delay}s."
+            sleep "$delay"
+          done
       - name: Name APK
         id: apk
         shell: bash

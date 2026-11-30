@@ -83,34 +83,36 @@ internal fun DogApp(vm: DogViewModel = viewModel(), notificationTap: kotlinx.cor
                         notificationTap?.value = false
                     }
                 }
+                // Destinations read the current snapshot even when Navigation reuses the graph.
+                val currentData by rememberUpdatedState(data)
                 NavHost(nav, "dogs", Modifier.padding(padding)) {
-                    composable("dogs") { Dogs(data, nav, busy, vm, snack) }
+                    composable("dogs") { Dogs(currentData, nav, busy, vm, snack) }
                     composable("edit/{id}") { back ->
                         val id = back.arguments?.getString("id")
-                        val existing = data.records.dogs.find { it.id == id }
-                        if (id == "new" || (existing != null && data.editable(existing.id))) DogEditor(existing, nav, vm, busy)
+                        val existing = currentData.records.dogs.find { it.id == id }
+                        if (id == "new" || (existing != null && currentData.editable(existing.id))) DogEditor(existing, nav, vm, busy)
                         else Text("編集できない犬友です")
                     }
                     composable("dog/{id}") { back ->
                         val id = back.arguments?.getString("id")
-                        val dog = data.records.dogs.find { it.id == id }
-                        if (dog == null) Text("犬友が見つかりません") else DogDetail(dog, data, nav, vm, busy, snack)
+                        val dog = currentData.records.dogs.find { it.id == id }
+                        if (dog == null) Text("犬友が見つかりません") else DogDetail(dog, currentData, nav, vm, busy, snack)
                     }
-                    composable("timeline") { Timeline(data, nav, vm) }
-                    composable("map") { Timeline(data, nav, vm, mapOnly = true, mapsAllowed = settings.maps) }
-                    composable("stats") { StatsScreen(data.records, nav, birthdaysOnly = false) }
-                    composable("birthdays") { StatsScreen(data.records, nav, birthdaysOnly = true) }
+                    composable("timeline") { Timeline(currentData, nav, vm) }
+                    composable("map") { Timeline(currentData, nav, vm, mapOnly = true, mapsAllowed = settings.maps) }
+                    composable("stats") { StatsScreen(currentData.records, nav, birthdaysOnly = false) }
+                    composable("birthdays") { StatsScreen(currentData.records, nav, birthdaysOnly = true) }
                     composable("about") { AboutScreen(nav) }
                     composable("visit/{id}/{dogId}") { back ->
                         val id = back.arguments?.getString("id")
                         val dogId = back.arguments?.getString("dogId").orEmpty()
-                        val visit = data.records.encounters.find { it.id == id }
-                        if (id == "new" || visit != null) EncounterEditor(visit, dogId, data, nav, vm, busy, settings.maps)
+                        val visit = currentData.records.encounters.find { it.id == id }
+                        if (id == "new" || visit != null) EncounterEditor(visit, dogId, currentData, nav, vm, busy, settings.maps)
                         else Text("出会いが見つかりません")
                     }
-                    composable("settings") { Settings(data, nav, vm, busy, settings) }
-                    composable("pending") { Pending(data, nav, vm, busy) }
-                    composable("import") { ImportScreen(data, nav, vm, busy) }
+                    composable("settings") { Settings(currentData, nav, vm, busy, settings) }
+                    composable("pending") { Pending(currentData, nav, vm, busy) }
+                    composable("import") { ImportScreen(currentData, nav, vm, busy) }
                     composable("import-result") { ImportSummary(nav, vm) }
                 }
             }
