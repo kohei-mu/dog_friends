@@ -35,11 +35,13 @@ import org.maplibre.android.maps.MapView
 import java.net.URI
 
 internal data class MapProviderConfig(val styleUrl: String, val attribution: String, val attributionUrl: String) {
-    val ready get() = validHttps(styleUrl) && attribution.isNotBlank() && validHttps(attributionUrl)
-    private fun validHttps(value: String) = runCatching {
+    val host get() = httpsHost(styleUrl)
+    val ready get() = host != null && attribution.isNotBlank() && httpsHost(attributionUrl) != null
+
+    private fun httpsHost(value: String) = runCatching {
         val url = URI(value)
-        url.scheme == "https" && url.host != null && url.userInfo == null
-    }.getOrDefault(false)
+        url.host.takeIf { url.scheme == "https" && url.userInfo == null }
+    }.getOrNull()
 }
 
 internal val mapProvider = MapProviderConfig(BuildConfig.MAP_STYLE_URL, BuildConfig.MAP_ATTRIBUTION, BuildConfig.MAP_ATTRIBUTION_URL)
@@ -56,7 +58,7 @@ internal fun MapPanel(
         !mapProvider.ready -> Text("地図配信は未設定です。座標付きの出会いを一覧で確認できます。")
         !allowed -> {
             Text("外部地図通信はオフです。座標付きの出会いを一覧で確認できます。")
-            TextButton(onClick = { nav.navigate("settings") }) { Text("外部地図通信の設定") }
+            TextButton(onClick = { nav.openTab("settings") }) { Text("外部地図通信の設定") }
         }
         visits.isEmpty() && !openBlank -> TextButton(onClick = { openBlank = true }) { Text("東京駅を中心に地図を開く") }
         else -> {

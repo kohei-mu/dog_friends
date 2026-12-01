@@ -63,13 +63,7 @@ internal fun DogApp(vm: DogViewModel = viewModel(), notificationTap: kotlinx.cor
             bottomBar = {
                 if (route in tabs.keys) NavigationBar {
                     tabs.forEach { (id, title) ->
-                        NavigationBarItem(selected = route == id, onClick = {
-                            nav.navigate(id) {
-                                popUpTo("dogs") { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        }, icon = { Text(title.take(1), style = MaterialTheme.typography.titleMedium) }, label = { Text(title) })
+                        NavigationBarItem(selected = route == id, onClick = { nav.openTab(id) }, icon = { Text(title.take(1), style = MaterialTheme.typography.titleMedium) }, label = { Text(title) })
                     }
                 }
             }
@@ -117,6 +111,14 @@ internal fun DogApp(vm: DogViewModel = viewModel(), notificationTap: kotlinx.cor
                 }
             }
         }
+    }
+}
+
+internal fun NavHostController.openTab(route: String) {
+    navigate(route) {
+        popUpTo("dogs") { saveState = true }
+        launchSingleTop = true
+        restoreState = true
     }
 }
 

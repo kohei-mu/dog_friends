@@ -1,16 +1,23 @@
 package com.example.dogfriendlog
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.printToString
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.lifecycle.ViewModelProvider
@@ -23,7 +30,7 @@ import org.junit.runner.RunWith
 class DogFlowTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
-    @Test fun newAnonymousDogQuickEncounterUndoAndMapFallback() {
+    @Test fun newAnonymousDogQuickEncounterUndoAndMapOptIn() {
         val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[DogViewModel::class.java] }
         waitForStartup(vm)
         show("散歩で出会った犬を登録しよう").assertIsDisplayed()
@@ -52,8 +59,19 @@ class DogFlowTest {
         assertEquals(lastQuick, vm.state.value!!.records.tombstones.single().recordId)
         ui.onNodeWithText("戻る").performClick()
         ui.onNodeWithText("マップ").performClick()
-        waitFor("地図配信は未設定です。座標付きの出会いを一覧で確認できます。")
-        ui.onNodeWithText("地図配信は未設定です。座標付きの出会いを一覧で確認できます。").assertIsDisplayed()
+        show("外部地図通信はオフです。座標付きの出会いを一覧で確認できます。").assertIsDisplayed()
+        show("外部地図通信の設定").performClick()
+        show("外部地図通信").assertIsEnabled().assertIsOff().performClick()
+        waitFor("外部地図通信をオンにする")
+        ui.onNodeWithText("オンにする").performClick()
+        val mapSwitch = hasText("外部地図通信") and isOn()
+        ui.waitUntil(conditionDescription = "外部地図通信がオン", timeoutMillis = 15_000) {
+            ui.onAllNodes(mapSwitch).fetchSemanticsNodes().isNotEmpty()
+        }
+        ui.onNode(mapSwitch).assertIsOn()
+        ui.onNode(hasText("マップ") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        waitFor("東京駅を中心に地図を開く")
+        show("東京駅を中心に地図を開く").assertIsDisplayed()
     }
 
     private fun waitForStartup(vm: DogViewModel) {

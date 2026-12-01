@@ -86,7 +86,7 @@ internal fun Settings(data: Snapshot, nav: NavHostController, vm: DogViewModel, 
             "復元用ZIPを選ぶ", { danger = "" }) {
             danger = ""; mode = ImportMode.REPLACE; inputFile.launch(arrayOf("application/zip", "application/octet-stream"))
         }
-        "maps" -> Confirm("外部地図通信をオンにする", "地図表示時に配信先へタイル座標やIPアドレスが伝わり、閲覧地域が推定されることがあります。犬友の名前・写真・メモは送信しません。",
+        "maps" -> Confirm("外部地図通信をオンにする", "地図表示時に ${mapProvider.host.orEmpty()} へタイル座標やIPアドレスが伝わり、閲覧地域が推定されることがあります。犬友の名前・写真・メモは送信しません。",
             "オンにする", { danger = "" }) {
             danger = ""
             vm.perform { vm.settings.maps(true) }
