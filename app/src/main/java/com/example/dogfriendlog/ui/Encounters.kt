@@ -2,6 +2,7 @@ package com.example.dogfriendlog.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.location.Location
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +21,7 @@ import androidx.navigation.NavHostController
 import com.example.dogfriendlog.DogViewModel
 import com.example.dogfriendlog.data.*
 import kotlinx.coroutines.launch
+import org.maplibre.android.geometry.LatLng
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -115,13 +117,13 @@ internal fun EncounterEditor(
     var lon by rememberSaveable { mutableStateOf(existing?.longitude?.toString().orEmpty()) }
     var accuracy by rememberSaveable { mutableStateOf(existing?.locationAccuracyMeters) }
     var picker by rememberSaveable { mutableStateOf(false) }
-    val pickerStart = remember(picker) {
-        lat.toDoubleOrNull()?.let { latitude ->
-            lon.toDoubleOrNull()?.takeIf { it in -180.0..180.0 }?.let { longitude ->
-                if (latitude in -90.0..90.0) org.maplibre.android.geometry.LatLng(latitude, longitude) else null
-            }
-        }
-    }
+    var pickerCenter by rememberSaveable { mutableStateOf<LatLng?>(null) }
+    var recenterRequest by rememberSaveable { mutableIntStateOf(0) }
+    var autoCenterPending by rememberSaveable { mutableStateOf(false) }
+    val latitude = lat.toDoubleOrNull()?.takeIf { it in -90.0..90.0 }
+    val longitude = lon.toDoubleOrNull()?.takeIf { it in -180.0..180.0 }
+    val coordinate = if (latitude != null && longitude != null) LatLng(latitude, longitude) else null
+    val mapAvailable = mapsAllowed && mapProvider.ready
     var locating by remember { mutableStateOf(false) }
     var message by rememberSaveable { mutableStateOf("") }
     var dialog by rememberSaveable { mutableStateOf("") }
@@ -131,17 +133,38 @@ internal fun EncounterEditor(
     val editable = !busy && data.editable(selected)
     fun back() { if (!busy) { if (dirty) dialog = "back" else nav.popBackStack() } }
     BackHandler(dirty || busy) { back() }
+    fun hasLocationPermission(permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    suspend fun locationOnce(fine: Boolean): Location? =
+        try { oneLocation(context, fine) } catch (_: SecurityException) { null }
+
+    LaunchedEffect(picker, mapAvailable, autoCenterPending) {
+        if (picker && mapAvailable && autoCenterPending) {
+            val fine = hasLocationPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+            if (fine || hasLocationPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                val location = locationOnce(fine)
+                if (location != null && lat.isBlank() && lon.isBlank()) {
+                    pickerCenter = LatLng(location.latitude, location.longitude)
+                }
+            }
+            autoCenterPending = false
+        }
+    }
     fun locate(fine: Boolean) {
         locating = true
         message = ""
         scope.launch {
-            val location = try { oneLocation(context, fine) } catch (_: SecurityException) { null }
+            val location = locationOnce(fine)
             locating = false
             if (location == null) message = "現在地を取得できませんでした。場所名や座標を入力できます。"
             else {
                 lat = location.latitude.toString()
                 lon = location.longitude.toString()
                 accuracy = location.accuracy.takeIf { location.hasAccuracy() }
+                pickerCenter = LatLng(location.latitude, location.longitude)
+                recenterRequest++
+                if (mapAvailable) picker = true
                 message = "取得した位置を確認してから保存してください。"
             }
         }
@@ -166,20 +189,27 @@ internal fun EncounterEditor(
             Input("場所", place, { place = it })
             Input("緯度", lat, { lat = it; accuracy = null })
             Input("経度", lon, { lon = it; accuracy = null })
-            if (mapsAllowed && mapProvider.ready) {
-                TextButton(onClick = { picker = !picker }, enabled = editable) { Text(if (picker) "地図を閉じる" else "地図で選ぶ") }
-                if (picker) CoordinatePicker(pickerStart) { point ->
+            if (mapAvailable) {
+                TextButton(onClick = {
+                    picker = !picker
+                    autoCenterPending = picker && existing == null && lat.isBlank() && lon.isBlank() && !locating
+                    if (picker) pickerCenter = coordinate
+                }, enabled = editable) { Text(if (picker) "地図を閉じる" else "地図で選ぶ") }
+            }
+            TextButton(enabled = editable && !locating, onClick = {
+                autoCenterPending = false
+                val fine = hasLocationPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                val coarse = hasLocationPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                if (fine || coarse) locate(fine) else permissions.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+            }) { Text(if (locating) "現在地を取得中…" else "現在地を取得") }
+            if (mapAvailable && picker) {
+                CoordinatePicker(pickerCenter, recenterRequest, coordinate) { point ->
                     lat = point.latitude.toString()
                     lon = point.longitude.toString()
                     accuracy = null
                 }
             }
             if (lat.isNotEmpty() || lon.isNotEmpty()) TextButton(onClick = { lat = ""; lon = ""; accuracy = null }) { Text("座標を解除") }
-            TextButton(enabled = editable && !locating, onClick = {
-                val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                if (fine || coarse) locate(fine) else permissions.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
-            }) { Text(if (locating) "現在地を取得中…" else "現在地を取得") }
             Input("出会いのメモ", memo, { memo = it }, true)
             if (message.isNotEmpty()) Text(message)
             Action("保存", editable && selected.isNotEmpty() && !locating) {
