@@ -1,5 +1,6 @@
 package com.example.dogfriendlog
 
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -7,8 +8,10 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.printToString
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.lifecycle.ViewModelProvider
 import org.junit.Assert.assertEquals
@@ -21,13 +24,14 @@ class DogFlowTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
     @Test fun newAnonymousDogQuickEncounterUndoAndMapFallback() {
-        waitFor("散歩で出会った犬を登録しよう")
-        ui.onNodeWithText("犬友を登録").performClick()
+        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[DogViewModel::class.java] }
+        waitForStartup(vm)
+        show("散歩で出会った犬を登録しよう").assertIsDisplayed()
+        show("犬友を登録").performClick()
         waitFor("名前")
         show("保存").performClick()
         waitFor("名前不明の犬")
         ui.onNodeWithText("名前不明の犬").assertIsDisplayed()
-        val vm = ui.runOnIdle { ViewModelProvider(ui.activity)[DogViewModel::class.java] }
         fun visits() = vm.state.value!!.records.encounters
         val initial = visits().single().id
         val record = hasText("今日会った") and isEnabled()
@@ -52,8 +56,26 @@ class DogFlowTest {
         ui.onNodeWithText("地図配信は未設定です。座標付きの出会いを一覧で確認できます。").assertIsDisplayed()
     }
 
+    private fun waitForStartup(vm: DogViewModel) {
+        try {
+            ui.waitUntil(conditionDescription = "犬友一覧の初回表示", timeoutMillis = 45_000) {
+                check(vm.error.value == null) { "初期化エラー: ${vm.error.value}" }
+                ui.onAllNodesWithText("犬とも手帳").fetchSemanticsNodes().isNotEmpty() &&
+                    vm.state.value != null && !vm.busy.value
+            }
+        } catch (e: ComposeTimeoutException) {
+            val tree = runCatching { ui.onRoot().printToString() }.getOrDefault("表示中の画面を取得できませんでした")
+            throw AssertionError(
+                "初期化済み=${vm.state.value != null}, 処理中=${vm.busy.value}\n$tree",
+                e,
+            )
+        }
+    }
+
     private fun waitFor(text: String) {
-        ui.waitUntil(15_000) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(conditionDescription = "画面表示: $text", timeoutMillis = 15_000) {
+            ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun show(text: String): androidx.compose.ui.test.SemanticsNodeInteraction {
