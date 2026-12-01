@@ -26,10 +26,12 @@ import com.example.dogfriendlog.BuildConfig
 import com.example.dogfriendlog.data.Encounter
 import kotlinx.coroutines.delay
 import org.maplibre.android.MapLibre
+import org.maplibre.android.annotations.Marker
 import org.maplibre.android.annotations.MarkerOptions
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import java.net.URI
@@ -82,13 +84,13 @@ internal fun MapPanel(
 }
 
 @Composable
-internal fun CoordinatePicker(initial: LatLng?, onSelect: (LatLng) -> Unit) {
-    MapSurface(emptyList(), center = initial, selectCoordinate = onSelect)
+internal fun CoordinatePicker(center: LatLng?, recenterRequest: Int, coordinate: LatLng?, onSelect: (LatLng) -> Unit) {
+    MapSurface(emptyList(), center = center, recenterRequest = recenterRequest, coordinate = coordinate, selectCoordinate = onSelect)
 }
 
 @Composable
 private fun MapSurface(
-    visits: List<Encounter>, center: LatLng? = null,
+    visits: List<Encounter>, center: LatLng? = null, recenterRequest: Int = 0, coordinate: LatLng? = null,
     selectGroup: ((List<Encounter>) -> Unit)? = null, selectCoordinate: ((LatLng) -> Unit)? = null,
 ) {
     var failed by remember(visits) { mutableStateOf(false) }
@@ -110,6 +112,16 @@ private fun MapSurface(
         val mapView = remember(context, visits, retry) {
             MapLibre.getInstance(context.applicationContext)
             MapView(context, MapLibreMapOptions.createFromAttributes(context).textureMode(true))
+        }
+        var pickerMap by remember(mapView) { mutableStateOf<MapLibreMap?>(null) }
+        var picked by remember(mapView) { mutableStateOf<Marker?>(null) }
+        LaunchedEffect(pickerMap, center, recenterRequest) {
+            pickerMap?.moveCamera(CameraUpdateFactory.newLatLngZoom(center ?: tokyo, 13.0))
+        }
+        LaunchedEffect(pickerMap, coordinate) {
+            val map = pickerMap ?: return@LaunchedEffect
+            picked?.let(map::removeMarker)
+            picked = coordinate?.let { map.addMarker(MarkerOptions().position(it)) }
         }
         DisposableEffect(mapView, lifecycle) {
             var active = true
@@ -133,6 +145,16 @@ private fun MapSurface(
                 map.setPrefetchesTiles(false)
                 map.setStyle(mapProvider.styleUrl) {
                     if (!active) return@setStyle
+                    if (selectedCoordinate != null) {
+                        val pick: (LatLng) -> Boolean = { point ->
+                            selectedCoordinate?.invoke(point)
+                            true
+                        }
+                        map.addOnMapClickListener { pick(it) }
+                        map.addOnMapLongClickListener { pick(it) }
+                        pickerMap = map
+                        return@setStyle
+                    }
                     val positions = visits.groupBy { LatLng(requireNotNull(it.latitude), requireNotNull(it.longitude)) }
                     val markers = positions.entries.associate { (location, matches) ->
                         val marker = map.addMarker(MarkerOptions().position(location).title("${matches.size}件"))
@@ -145,22 +167,11 @@ private fun MapSurface(
                     }
                     val positionsList = positions.keys.toList()
                     val camera = if (positionsList.size < 2) {
-                        CameraUpdateFactory.newLatLngZoom(positionsList.firstOrNull() ?: center ?: tokyo, 13.0)
+                        CameraUpdateFactory.newLatLngZoom(positionsList.firstOrNull() ?: tokyo, 13.0)
                     } else {
                         CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(positionsList).build(), 44)
                     }
                     map.moveCamera(camera)
-                    var picked = center?.let { map.addMarker(MarkerOptions().position(it)) }
-                    val pick: (LatLng) -> Boolean = { point ->
-                        if (selectedCoordinate == null) false else {
-                            picked?.let(map::removeMarker)
-                            picked = map.addMarker(MarkerOptions().position(point))
-                            selectedCoordinate?.invoke(point)
-                            true
-                        }
-                    }
-                    map.addOnMapClickListener { pick(it) }
-                    map.addOnMapLongClickListener { pick(it) }
                 }
             }
             onDispose {
